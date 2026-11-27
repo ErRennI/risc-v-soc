@@ -6,6 +6,8 @@
 
 module tb_uart;
 
+    int error_count = 0;
+
     // --- Signals ---
     logic        clk;
     logic        rst_n;
@@ -87,7 +89,7 @@ module tb_uart;
         if (uart_tx == 1'b1)
             $display("PASS: UART idle — TX line is HIGH");
         else
-            $display("FAIL: UART idle — TX line expected HIGH, got %0b", uart_tx);
+            begin error_count++; $display("FAIL: UART idle — TX line expected HIGH, got %0b", uart_tx); end
 
 
         // --- Test 2: Trigger TX with byte 'A' (0x41) ---
@@ -104,7 +106,7 @@ module tb_uart;
         if (uart_tx == 1'b0)
             $display("PASS: TX start bit is LOW");
         else
-            $display("FAIL: TX start bit expected LOW, got %0b", uart_tx);
+            begin error_count++; $display("FAIL: TX start bit expected LOW, got %0b", uart_tx); end
 
 
         // --- Test 3: Check TX busy flag ---
@@ -115,7 +117,7 @@ module tb_uart;
         if (reg_read_data[0] == 1'b0)
             $display("PASS: TX busy flag set correctly");
         else
-            $display("FAIL: TX should be busy, got %0b", reg_read_data[0]);
+            begin error_count++; $display("FAIL: TX should be busy, got %0b", reg_read_data[0]); end
         reg_read_en = 0;
 
 
@@ -126,7 +128,7 @@ module tb_uart;
         if (uart_tx == 1'b1)
             $display("PASS: TX complete — line returned HIGH");
         else
-            $display("FAIL: TX not complete, line still LOW");
+            begin error_count++; $display("FAIL: TX not complete, line still LOW"); end
 
         reg_read_en = 1;
         reg_addr    = 4'h8;
@@ -135,7 +137,7 @@ module tb_uart;
         if (reg_read_data[0] == 1'b1)
             $display("PASS: TX ready after transmission");
         else
-            $display("FAIL: TX not ready after transmission");
+            begin error_count++; $display("FAIL: TX not ready after transmission"); end
         reg_read_en = 0;
 
         // --- Test 5: Drive one RX byte and check RX_VALID ---
@@ -149,7 +151,7 @@ module tb_uart;
         if (reg_read_data[1] == 1'b1)
             $display("PASS: RX valid flag set after receiving byte");
         else
-            $display("FAIL: RX valid flag not set after receive");
+            begin error_count++; $display("FAIL: RX valid flag not set after receive"); end
         reg_read_en = 0;
 
         // --- Test 6: Read RX_DATA and verify byte content ---
@@ -159,7 +161,7 @@ module tb_uart;
         if (reg_read_data[7:0] == 8'hA6)
             $display("PASS: RX_DATA returned 0xA6");
         else
-            $display("FAIL: RX_DATA expected 0xA6, got 0x%02h", reg_read_data[7:0]);
+            begin error_count++; $display("FAIL: RX_DATA expected 0xA6, got 0x%02h", reg_read_data[7:0]); end
         @(posedge clk);
         #1;
         reg_read_en = 0;
@@ -171,7 +173,7 @@ module tb_uart;
         if (reg_read_data[1] == 1'b0)
             $display("PASS: RX valid cleared after RX_DATA read");
         else
-            $display("FAIL: RX valid did not clear after RX_DATA read");
+            begin error_count++; $display("FAIL: RX valid did not clear after RX_DATA read"); end
         reg_read_en = 0;
 
         // --- Test 8: Overrun — send two bytes without reading between them ---
@@ -186,11 +188,11 @@ module tb_uart;
         if (reg_read_data[2] == 1'b1)
             $display("PASS: RX overrun flag set after second unread byte");
         else
-            $display("FAIL: RX overrun flag not set (expected STATUS[2]=1, got %0b)", reg_read_data[2]);
+            begin error_count++; $display("FAIL: RX overrun flag not set (expected STATUS[2]=1, got %0b)", reg_read_data[2]); end
         if (reg_read_data[1] == 1'b1)
             $display("PASS: RX valid still set during overrun");
         else
-            $display("FAIL: RX valid should be set during overrun");
+            begin error_count++; $display("FAIL: RX valid should be set during overrun"); end
         reg_read_en = 0;
 
         // --- Test 9: Read RX_DATA — should be latest byte (0xC2); flags clear ---
@@ -200,7 +202,7 @@ module tb_uart;
         if (reg_read_data[7:0] == 8'hC2)
             $display("PASS: RX_DATA is latest byte 0xC2 after overrun");
         else
-            $display("FAIL: RX_DATA expected 0xC2, got 0x%02h", reg_read_data[7:0]);
+            begin error_count++; $display("FAIL: RX_DATA expected 0xC2, got 0x%02h", reg_read_data[7:0]); end
         @(posedge clk);
         #1;
         reg_read_en = 0;
@@ -211,11 +213,15 @@ module tb_uart;
         if (reg_read_data[2] == 1'b0 && reg_read_data[1] == 1'b0)
             $display("PASS: RX overrun and valid cleared after RX_DATA read");
         else
-            $display("FAIL: STATUS[2:1] expected 2'b00 after read, got %0b%0b",
-                     reg_read_data[2], reg_read_data[1]);
+            begin error_count++; $display("FAIL: STATUS[2:1] expected 2'b00 after read, got %0b%0b",
+                     reg_read_data[2], reg_read_data[1]); end
         reg_read_en = 0;
 
         $display("All UART tests completed.");
+        if (error_count != 0) begin
+            $display("%0d check(s) FAILED", error_count);
+            $fatal(1);
+        end
         $finish;
     end
 

@@ -99,7 +99,7 @@ void vga_print_str(int x, int y, const char *str, unsigned char color) {
 
 //VGA hardware clear
 void vga_clear_screen(void) {
-    *VGA_STATUS_REG = (1U << 31);
+    *VGA_STATUS_REG = 1U;
 
     while((*VGA_STATUS_REG & 0x1) == 0) {
 

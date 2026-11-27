@@ -3,8 +3,11 @@
 static volatile char kbd_buffer_char;
 static volatile int kbd_buffer_ready;
 
+// Non-destructive: reports the decoded-character buffer. Reading
+// KEYBOARD_REG here would clear kbd_ready in hardware and lose the byte
+// before keyboard_isr_handler() could decode it.
 int kbd_is_key_pressed(void) {
-    return (*KEYBOARD_REG & (1U << 8)) ? 1 : 0;
+    return kbd_buffer_ready;
 }
 
 static char kbd_scancode_to_ascii(unsigned char scancode) {

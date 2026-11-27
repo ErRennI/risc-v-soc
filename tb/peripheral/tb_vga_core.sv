@@ -68,6 +68,132 @@ module tb_vga_core;
         .vga_b     (pg_vga_b)
     );
 
+    // ============================================================
+    // vga_core: full pipeline. A behavioral VRAM with the same one-cycle
+    // registered read latency as vga_vram_ctrl feeds the core; every
+    // pixel of the first two tile rows is compared against a reference
+    // built from the coordinates the core presented two cycles earlier
+    // (VRAM read + font ROM read).
+    // ============================================================
+    logic        clk_25mhz = 1'b0;
+    logic        core_rst;
+    logic [12:0] core_read_addr;
+    logic [ 7:0] core_char_code;
+    logic [ 3:0] core_char_color;
+    logic        core_hsync, core_vsync;
+    logic [ 3:0] core_r, core_g, core_b;
+    logic [11:0] tb_vram [0:4799];   // {color, code}
+
+    always #20 clk_25mhz = ~clk_25mhz;
+
+    always_ff @(posedge clk_25mhz) begin
+        core_char_color <= tb_vram[core_read_addr][11:8];
+        core_char_code  <= tb_vram[core_read_addr][7:0];
+    end
+
+    vga_core u_core (
+        .clk_25mhz    (clk_25mhz),
+        .rst          (core_rst),
+        .vga_read_addr(core_read_addr),
+        .char_code    (core_char_code),
+        .char_color   (core_char_color),
+        .char_attrib  (4'h0),
+        .hsync        (core_hsync),
+        .vsync        (core_vsync),
+        .vga_r        (core_r),
+        .vga_g        (core_g),
+        .vga_b        (core_b)
+    );
+
+    function automatic logic [11:0] palette(input logic [3:0] c);
+        case (c)
+            4'h0: return 12'h000; 4'h1: return 12'h00A; 4'h2: return 12'h0A0; 4'h3: return 12'h0AA;
+            4'h4: return 12'hA00; 4'h5: return 12'hA0A; 4'h6: return 12'hA50; 4'h7: return 12'hAAA;
+            4'h8: return 12'h555; 4'h9: return 12'h55F; 4'hA: return 12'h5F5; 4'hB: return 12'h5FF;
+            4'hC: return 12'hF55; 4'hD: return 12'hF5F; 4'hE: return 12'hFF5; default: return 12'hFFF;
+        endcase
+    endfunction
+
+    task automatic run_pipeline_check();
+        logic [9:0]  x_d0, x_d1, x_d2, y_d0, y_d1, y_d2;
+        logic [11:0] tile, expected;
+        logic [7:0]  glyph_row;
+        int          lit_pixels, pipe_errors, sync_errors;
+        logic        exp_hsync;
+        begin
+            // Distinct glyph + nonzero color in every tile of the first two rows
+            for (int t = 0; t < 4800; t++)
+                tb_vram[t] = (t < 160) ? {4'(1 + t % 15), 8'(8'h41 + t % 26)} : 12'h020;
+
+            core_rst = 1'b0;
+            repeat (2) @(posedge clk_25mhz);
+            #1 core_rst = 1'b1;
+
+            x_d0 = 'x; x_d1 = 'x; x_d2 = 'x; y_d0 = 'x; y_d1 = 'x; y_d2 = 'x;
+            lit_pixels = 0; pipe_errors = 0; sync_errors = 0;
+
+            // 16 full lines = 2 tile rows (incl. blanking)
+            for (int c = 0; c < 16 * 800; c++) begin
+                @(posedge clk_25mhz); #1;
+                // RGB now shows the pixel the sync counter was at 2 edges ago
+                x_d2 = x_d1; y_d2 = y_d1;
+                x_d1 = x_d0; y_d1 = y_d0;
+                x_d0 = u_core.pixel_x; y_d0 = u_core.pixel_y;
+                if (c < 3) begin
+                    // pipeline still filling
+                end else begin
+                if (x_d2 < 640 && y_d2 < 480) begin
+                    tile      = tb_vram[(y_d2 / 8) * 80 + x_d2 / 8];
+                    glyph_row = u_core.u_font_rom.mem[{tile[7:0], y_d2[2:0]}];
+                    expected  = glyph_row[7 - x_d2[2:0]] ? palette(tile[11:8]) : 12'h000;
+                end else
+                    expected = 12'h000;
+
+                // hsync must line up with the pixel RGB is showing (656..751 low)
+                exp_hsync = !(x_d2 >= 656 && x_d2 < 752);
+                if (core_hsync !== exp_hsync) begin
+                    if (sync_errors < 5)
+                        $display("FAIL: hsync at pixel x=%0d expected %0b, got %0b", x_d2, exp_hsync, core_hsync);
+                    sync_errors++;
+                end
+
+                if (expected != 0) lit_pixels++;
+                if ({core_r, core_g, core_b} !== expected) begin
+                    if (pipe_errors < 5)
+                        $display("FAIL: pixel (%0d,%0d) expected RGB 0x%03h, got 0x%03h",
+                                 x_d2, y_d2, expected, {core_r, core_g, core_b});
+                    pipe_errors++;
+                end
+                end
+            end
+
+            if (lit_pixels == 0) begin
+                error_count++;
+                $display("FAIL: pipeline check saw no lit glyph pixels (font ROM not loaded?)");
+            end else if (pipe_errors != 0) begin
+                error_count++;
+                $display("FAIL: vga_core pipeline: %0d mismatching pixels", pipe_errors);
+            end else
+                $display("PASS: vga_core pipeline: 2 tile rows pixel-exact (%0d lit pixels)", lit_pixels);
+
+            // vsync: counter enters row 490 -> output goes low 2 pixel clocks later
+            while (!(u_core.pixel_y == 490 && u_core.pixel_x == 0)) begin
+                @(posedge clk_25mhz); #1;
+            end
+            if (core_vsync !== 1'b1) sync_errors++;
+            @(posedge clk_25mhz); #1;
+            if (core_vsync !== 1'b1) sync_errors++;
+            @(posedge clk_25mhz); #1;
+            if (core_vsync !== 1'b0) sync_errors++;
+
+            if (sync_errors != 0) begin
+                error_count++;
+                $display("FAIL: vga_core hsync/vsync not aligned with RGB (%0d errors)", sync_errors);
+            end else
+                $display("PASS: vga_core hsync/vsync aligned with RGB (2-cycle pipeline)");
+        end
+    endtask
+
     initial begin
         $dumpfile("sim_vga_core.vcd");
         $dumpvars(0, tb_vga_core);
@@ -164,6 +290,9 @@ module tb_vga_core;
         pg_pixel_x = 10'd2;  // bit_addr=2 -> font_word[5], which is 0 here
         #1;
         check_nibble(pg_vga_r, 4'h0, "vga_r bit_addr=2 selects font_word[5] clear");
+
+        // --- Test 13: full vga_core pipeline (VRAM -> font ROM -> RGB) ---
+        run_pipeline_check();
 
         if (error_count != 0) begin
             $display("VGA core regression failed with %0d error(s).", error_count);

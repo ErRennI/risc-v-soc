@@ -7,6 +7,8 @@
 
 module tb_timer;
 
+    int error_count = 0;
+
     // --- Signals ---
     logic        clk;
     logic        rst_n;
@@ -89,7 +91,7 @@ module tb_timer;
         if (reg_read_data > 32'd0)
             $display("PASS: Counter incremented after enable, got %0d", reg_read_data);
         else
-            $display("FAIL: Counter did not increment, got %0d", reg_read_data);
+            begin error_count++; $display("FAIL: Counter did not increment, got %0d", reg_read_data); end
         reg_read_en = 0;
 
 
@@ -120,7 +122,7 @@ module tb_timer;
         if (reg_read_data < 32'd5)
             $display("PASS: Counter reset after compare match, got %0d", reg_read_data);
         else
-            $display("FAIL: Counter did not reset, got %0d", reg_read_data);
+            begin error_count++; $display("FAIL: Counter did not reset, got %0d", reg_read_data); end
         reg_read_en = 0;
 
 
@@ -155,7 +157,7 @@ module tb_timer;
         if (interrupt_seen == 1)
             $display("PASS: Interrupt fired at compare match");
         else
-            $display("FAIL: Interrupt did not fire, timer_interrupt=%0b", timer_interrupt);
+            begin error_count++; $display("FAIL: Interrupt did not fire, timer_interrupt=%0b", timer_interrupt); end
 
 
 
@@ -184,9 +186,13 @@ module tb_timer;
         if (reg_read_data == saved_value)
             $display("PASS: Counter unchanged when timer disabled");
         else
-            $display("FAIL: Counter changed when disabled, expected %0d got %0d", saved_value, reg_read_data);
+            begin error_count++; $display("FAIL: Counter changed when disabled, expected %0d got %0d", saved_value, reg_read_data); end
 
         $display("All timer tests completed.");
+        if (error_count != 0) begin
+            $display("%0d check(s) FAILED", error_count);
+            $fatal(1);
+        end
         $finish;
     end
 

@@ -39,8 +39,49 @@ module tb_soc_top_decode;
         .spi_mosi   (),
         .spi_miso   (1'b0),
         .spi_wp_n   (),
-        .spi_hold_n ()
+        .spi_hold_n (),
+        .ps2_clk    (1'b1),
+        .ps2_data   (1'b1),
+        .hsync      (),
+        .vsync      (),
+        .vga_r      (),
+        .vga_g      (),
+        .vga_b      ()
     );
+
+    // Drive a store the way datapath.sv presents it: word-aligned address,
+    // data placed in its byte lane(s) (halfword at offset 0 is replicated
+    // into both halves), and lane byte enables.
+    // TB-side store bus; forced onto the CPU outputs once in Test 3
+    logic [31:0] st_addr, st_data;
+    logic [3:0]  st_be;
+    logic        st_we = 1'b0;
+
+    task automatic cpu_store(input logic [31:0] addr, input logic [31:0] lane_data,
+                             input logic [3:0] byte_en);
+        st_addr = {addr[31:2], 2'b00};
+        st_data = lane_data;
+        st_be   = byte_en;
+        st_we   = 1'b1;
+        @(posedge clk_100mhz); #1;
+        st_we   = 1'b0;
+        @(posedge clk_100mhz); #1;
+    endtask
+
+    task automatic store_tile(input int tile, input logic [15:0] value);
+        logic [31:0] addr;
+        addr = 32'h4000_5000 + tile * 2;
+        if (addr[1]) cpu_store(addr, {value, 16'h0000}, 4'b1100);
+        else         cpu_store(addr, {value, value},    4'b0011);
+    endtask
+
+    task automatic check_half(input logic [15:0] actual, input logic [15:0] expected, input string name);
+        if (actual !== expected) begin
+            error_count = error_count + 1;
+            $display("FAIL: %s expected 0x%04h, got 0x%04h", name, expected, actual);
+        end else
+            $display("PASS: %s = 0x%04h", name, actual);
+    endtask
 
     initial clk_100mhz = 1'b0;
     always #5 clk_100mhz = ~clk_100mhz;
@@ -137,6 +178,7 @@ module tb_soc_top_decode;
         force dut.dmem_addr = 32'h4000_7580;  // one past the VGA tile VRAM window
         #1;
         check_bit(dut.vga_sel, 1'b0, "VGA deselect just past its window");
+        check_bit(dut.vga_ctrl_sel, 1'b1, "VGA_CTRL select at 0x40007580");
 
         force dut.dmem_addr = 32'h4000_8000;  // PS/2 keyboard base
         #1;
@@ -190,6 +232,48 @@ module tb_soc_top_decode;
         release dut.vram_ready;
         release dut.kbd_ready;
         release dut.kbd_scan_code;
+
+        // --- Test 3: VGA tile write path (sh -> tile index / halfword lane) ---
+        st_addr = 32'h0; st_data = 32'h0; st_be = 4'h0;
+        force dut.dmem_read_en     = 1'b0;
+        force dut.dmem_addr        = st_addr;
+        force dut.dmem_write_data  = st_data;
+        force dut.dmem_byte_enable = st_be;
+        force dut.dmem_write_en    = st_we;
+        while (dut.vram_ready !== 1'b1) @(posedge clk_100mhz);
+        store_tile(0,    16'h0F41);   // even tile, low lane
+        store_tile(1,    16'h0E42);   // odd tile, high lane
+        store_tile(81,   16'h0C43);   // second row, odd
+        store_tile(4799, 16'h0244);   // last tile
+        check_half(dut.u_vga_vram.mem[0],    16'h0F41, "VRAM tile 0 (even, sh lane 0)");
+        check_half(dut.u_vga_vram.mem[1],    16'h0E42, "VRAM tile 1 (odd, sh lane 2)");
+        check_half(dut.u_vga_vram.mem[81],   16'h0C43, "VRAM tile 81 (row 1, col 1)");
+        check_half(dut.u_vga_vram.mem[4799], 16'h0244, "VRAM tile 4799 (last tile)");
+        check_half(dut.u_vga_vram.mem[2],    16'h0000, "VRAM tile 2 untouched by neighbour writes");
+
+        // Tile data with bit 15 (attrib[3]) set is plain data, not a command
+        store_tile(2, 16'h8F45);
+        store_tile(3, 16'hFF46);
+        check_half(dut.u_vga_vram.mem[2], 16'h8F45, "VRAM tile 2 with attrib bit 15 set (even)");
+        check_half(dut.u_vga_vram.mem[3], 16'hFF46, "VRAM tile 3 with attrib bit 15 set (odd)");
+        check_bit(dut.vram_ready, 1'b1, "tile data bit 15 does not start a clear");
+
+        // --- Test 4: VGA_CTRL (0x40007580) bit0 starts a hardware clear ---
+        check_bit(dut.vga_ctrl_sel, 1'b0, "VGA_CTRL deselected on tile access");
+        cpu_store(32'h4000_7580, 32'h0000_0000, 4'b1111);
+        check_bit(dut.vram_ready, 1'b1, "VGA_CTRL write with bit0=0 is ignored");
+        cpu_store(32'h4000_7580, 32'h0000_0001, 4'b1111);
+        check_bit(dut.vram_ready, 1'b0, "vram_ready low after clear command");
+        while (dut.vram_ready !== 1'b1) @(posedge clk_100mhz);
+        #1;
+        check_half(dut.u_vga_vram.mem[0],    16'h0020, "VRAM tile 0 after clear");
+        check_half(dut.u_vga_vram.mem[4799], 16'h0020, "VRAM tile 4799 after clear");
+
+        release dut.dmem_addr;
+        release dut.dmem_write_data;
+        release dut.dmem_byte_enable;
+        release dut.dmem_write_en;
+        release dut.dmem_read_en;
 
         if (error_count != 0) begin
             $display("SoC decode regression failed with %0d error(s).", error_count);

@@ -6,6 +6,8 @@
 
 module tb_dmem;
 
+    int error_count = 0;
+
 // --- Signals ---
     logic clk;
 
@@ -63,7 +65,7 @@ module tb_dmem;
             if (read_data == 32'hDEADBEEF)
                 $display("PASS: addr 0x00 = 0xDEADBEEF");
             else
-                $display("FAIL: addr 0x00 expected 0xDEADBEEF, got %0h", read_data);
+                begin error_count++; $display("FAIL: addr 0x00 expected 0xDEADBEEF, got %0h", read_data); end
 
             // --- Test 2: Byte write — only byte 0 changes ---
             write_en = 1;
@@ -81,7 +83,7 @@ module tb_dmem;
             if ((read_data & 32'h000000FF) == 32'h000000FF)
                 $display("PASS: Byte write addr 0x04, byte 0 = 0xFF");
             else
-                $display("FAIL: Byte write expected byte 0 = 0xFF, got %0h", read_data);
+                begin error_count++; $display("FAIL: Byte write expected byte 0 = 0xFF, got %0h", read_data); end
 
             // --- Test 3: Read enable = 0, verify no update ---
             read_en = 1;
@@ -97,9 +99,13 @@ module tb_dmem;
             if (read_data == 32'hDEADBEEF)
                 $display("PASS: read_en=0 did not update read_data");
             else
-                $display("FAIL: read_data updated when read_en=0, got %0h", read_data);
+                begin error_count++; $display("FAIL: read_data updated when read_en=0, got %0h", read_data); end
 
             $display("All dmem tests completed.");
+            if (error_count != 0) begin
+                $display("%0d check(s) FAILED", error_count);
+                $fatal(1);
+            end
             $finish;
         end
 

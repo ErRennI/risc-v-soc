@@ -50,7 +50,9 @@ This document is the pre-FPGA verification checklist for the SoC. The goal is to
 ### PS/2 Keyboard
 - `make sim_ps2_keyboard`
 - Drives a simulated PS/2 device frame (start + 8 data bits LSB-first + parity + stop) over `ps2_clk`/`ps2_data`.
-- Verify scan-code capture into `button_code`, `kbd_ready` assertion, `kbd_read_en` clearing `kbd_ready`, and reset behavior mid-stream.
+- Verify scan-code capture into `button_code`, `kbd_ready` assertion (and not mid-frame), `kbd_read_en` clearing `kbd_ready`, capture winning over a simultaneous read, and reset mid-frame.
+- Frame errors: bad parity and bad stop bit are dropped and the receiver stays aligned.
+- Noise: a `ps2_clk` glitch shorter than `FILTER_CYCLES` is ignored; a spurious edge that passes the filter is recovered by the `TIMEOUT_CYCLES` resync.
 
 ### VGA Sync Generator
 - `make sim_vga_sync`
@@ -59,6 +61,7 @@ This document is the pre-FPGA verification checklist for the SoC. The goal is to
 ### VGA Tile Lookup / Pixel Generator
 - `make sim_vga_core`
 - Exercises `vga_address_translator` (pixel coordinate -> 80x60 tile VRAM index) and `vga_pixel_gen` (font bit + color nibble -> RGB) directly, since both are pure combinational logic within `rtl/peripheral/vga_core.sv`.
+- Full `vga_core` pipeline: a behavioral VRAM (1-cycle registered read) feeds the core, and every pixel of the first two tile rows (including blanking) is compared against the font ROM + palette reference, checking VRAM / font ROM / color alignment, and that `hsync`/`vsync` are delayed by the same 2 cycles as RGB.
 - Covers tile-boundary addressing, the full 16-color palette, `video_on` gating, and font-bit indexing.
 
 ### VGA VRAM Controller
@@ -141,6 +144,7 @@ Expected outcome today: this regression should pass as part of signoff.
 - Coverage:
   - UART/timer/GPIO/7-seg/VGA/keyboard region select decode, including the VGA tile-VRAM window boundary (`0x40005000`-`0x4000757F`)
   - DMEM vs MMIO read-data routing, including the VGA `vram_ready` and keyboard `{kbd_ready, kbd_scan_code}` read-data mux
+  - VGA write path: `sh` to even/odd tiles lands in the right VRAM word, last tile, tile data with bit 15 set stays data, and a `VGA_CTRL` (`0x40007580`) write with bit0=1 starts the hardware clear
   - top-level address-map sanity for `0x2000_0000` and `0x4000_xxxx`
 
 ### Full-SoC Software Diagnostic

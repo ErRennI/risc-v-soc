@@ -8,6 +8,8 @@ import alu_ops::*;
 
 module tb_alu;
 
+    int error_count = 0;
+
     // Step 1 — Declare signals that connect to the ALU ports
     // (these are just wires in the testbench)
     logic [4:0]  operation;
@@ -38,7 +40,7 @@ module tb_alu;
         if (result == 32'd8)
             $display("PASS: ADD 5 + 3 = 8");
         else
-            $display("FAIL: ADD expected 8, got %0d", result);
+            begin error_count++; $display("FAIL: ADD expected 8, got %0d", result); end
 
         // Test SUB
         operation = ALU_SUB;
@@ -48,7 +50,7 @@ module tb_alu;
         if (result == 32'd5)
             $display("PASS: SUB 8 - 3 = 5");
         else
-            $display("FAIL: SUB expected 5, got %0d", result);
+            begin error_count++; $display("FAIL: SUB expected 5, got %0d", result); end
 
         // Test AND
         operation = ALU_AND;
@@ -58,7 +60,7 @@ module tb_alu;
         if (result == 32'd1)
             $display("PASS: AND 5 & 3 = 1");
         else
-            $display("FAIL: AND expected 1, got %0d", result);
+            begin error_count++; $display("FAIL: AND expected 1, got %0d", result); end
 
         // Test OR
         operation = ALU_OR;
@@ -68,7 +70,7 @@ module tb_alu;
         if (result == 32'd7)
             $display("PASS: OR 5 | 3 = 7");
         else
-            $display("FAIL: OR expected 7, got %0d", result);
+            begin error_count++; $display("FAIL: OR expected 7, got %0d", result); end
 
         // Test XOR
         operation = ALU_XOR;
@@ -78,7 +80,7 @@ module tb_alu;
         if (result == 32'd6)
             $display("PASS: XOR 5 ^ 3 = 6");
         else
-            $display("FAIL: XOR expected 6, got %0d", result);
+            begin error_count++; $display("FAIL: XOR expected 6, got %0d", result); end
 
         // Test SLL
         operation = ALU_SLL;
@@ -88,7 +90,7 @@ module tb_alu;
         if (result == 32'd20)
             $display("PASS: SLL 5 << 2 = 20");
         else
-            $display("FAIL: SLL expected 20, got %0d", result);
+            begin error_count++; $display("FAIL: SLL expected 20, got %0d", result); end
 
         // Test SRL
         operation = ALU_SRL;
@@ -98,7 +100,7 @@ module tb_alu;
         if (result == 32'd1)
             $display("PASS: SRL 5 >> 2 = 1");
         else
-            $display("FAIL: SRL expected 1, got %0d", result);
+            begin error_count++; $display("FAIL: SRL expected 1, got %0d", result); end
 
         // Test SRA
         operation = ALU_SRA;
@@ -108,7 +110,7 @@ module tb_alu;
         if (result == -32'd2)
             $display("PASS: SRA -8 >>> 2 = -2");
         else
-            $display("FAIL: SRA expected -2, got %0d", result);
+            begin error_count++; $display("FAIL: SRA expected -2, got %0d", result); end
 
         // Test SLT: -1 < 1 should give 1
         operation = ALU_SLT;
@@ -118,7 +120,7 @@ module tb_alu;
         if (result == 32'd1)
             $display("PASS: SLT -1 < 1 = 1");
         else
-            $display("FAIL: SLT expected 1, got %0d", result);
+            begin error_count++; $display("FAIL: SLT expected 1, got %0d", result); end
 
         // Test SLTU: large unsigned < small → should give 0
         operation = ALU_SLTU;
@@ -128,7 +130,7 @@ module tb_alu;
         if (result == 32'd0)
             $display("PASS: SLTU 12 < 3 = 0");
         else
-            $display("FAIL: SLTU expected 0, got %0d", result);
+            begin error_count++; $display("FAIL: SLTU expected 0, got %0d", result); end
 
         // RV32M (MUL/DIV/REM) lives in the multi-cycle MDU and
         // is exercised by sim_mdu and the higher-level CPU tests.
@@ -141,9 +143,13 @@ module tb_alu;
         if (zero == 1'b1)
             $display("PASS: ZERO = 1, when 5 - 5 = 0");
         else
-            $display("FAIL: ZERO expected 1, got %0b", zero);
+            begin error_count++; $display("FAIL: ZERO expected 1, got %0b", zero); end
 
         $display("All tests completed.");
+        if (error_count != 0) begin
+            $display("%0d check(s) FAILED", error_count);
+            $fatal(1);
+        end
         $finish;
     end
 

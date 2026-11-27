@@ -99,7 +99,11 @@ module soc_top #(
     // word-base offset always comes out even — OR in the real tile parity
     // from upper_half_store since dmem_addr can't supply it.
     localparam logic [15:0] VGA_MMIO_OFFSET = 16'h5000;  // 0x40005000
-    localparam logic [15:0] VGA_MMIO_BYTES = 16'd9600;  // 4800 tiles * 2 bytes -> 0x40005000-0x40007580
+    localparam logic [15:0] VGA_MMIO_BYTES = 16'd9600;  // 4800 tiles * 2 bytes -> 0x40005000-0x4000757F
+    // VGA control/status word right after the tile window. Kept separate so
+    // tile data can never be mistaken for a command: a halfword store is
+    // replicated into both lanes, so tile bit 15 used to land on bit 31.
+    localparam logic [15:0] VGA_CTRL_OFFSET = VGA_MMIO_OFFSET + VGA_MMIO_BYTES;  // 0x40007580
     logic [12:0] vga_tile_addr;
     assign vga_tile_addr = ((dmem_addr[15:0] - VGA_MMIO_OFFSET) >> 1) | {12'b0, upper_half_store};
 
@@ -115,9 +119,11 @@ module soc_top #(
 
     // Peripheral select signals
     logic uart_sel, timer_sel, gpio_sel, sevenseg_sel, flash_sel, imem_win_sel, vga_sel, kbd_sel;
+    logic vga_ctrl_sel;
 
+    // VGA_CTRL write with bit0=1 starts the hardware screen clear
     logic vram_clear_en;
-    assign vram_clear_en = vga_sel && dmem_write_en && dmem_write_data[31];
+    assign vram_clear_en = vga_ctrl_sel && dmem_write_en && dmem_write_data[0];
 
     // IMEM bootloader write port
     logic        imem_write_en;
@@ -155,7 +161,8 @@ module soc_top #(
     assign flash_sel = (dmem_addr[31:16] == 16'h4000) && (dmem_addr[15:12] == 4'h4);
     assign vga_sel = (dmem_addr[31:16] == 16'h4000) &&
         (dmem_addr[15:0] >= VGA_MMIO_OFFSET) &&
-        (dmem_addr[15:0] < VGA_MMIO_OFFSET + VGA_MMIO_BYTES);  //0x40005000-0x40007580
+        (dmem_addr[15:0] < VGA_MMIO_OFFSET + VGA_MMIO_BYTES);  //0x40005000-0x4000757F
+    assign vga_ctrl_sel = (dmem_addr[31:16] == 16'h4000) && (dmem_addr[15:0] == VGA_CTRL_OFFSET);
     assign kbd_sel = (dmem_addr[31:16] == 16'h4000) && (dmem_addr[15:12] == 4'h8);  //0x40008000
 
 
@@ -298,7 +305,7 @@ module soc_top #(
         .clk_100mhz    (clk_100mhz),
         .clk_25mhz     (clk_25mhz),
         .rst           (rst_n),
-        .vram_write_en (dmem_write_en && vga_sel && !vram_clear_en),
+        .vram_write_en (dmem_write_en && vga_sel),
         .vram_clear_en (vram_clear_en),
         .cpu_addr      (vga_tile_addr),
         .cpu_write_data(vga_cpu_write_data),
@@ -339,7 +346,7 @@ module soc_top #(
         else if (gpio_sel) mmio_read_data = gpio_read_data;
         else if (sevenseg_sel) mmio_read_data = sevenseg_read_data;
         else if (flash_sel) mmio_read_data = flash_read_data;
-        else if (vga_sel) mmio_read_data = {31'd0, vram_ready};
+        else if (vga_sel || vga_ctrl_sel) mmio_read_data = {31'd0, vram_ready};
         else if (kbd_sel) mmio_read_data = {23'd0, kbd_ready, kbd_scan_code};
     end
 

@@ -173,12 +173,13 @@ module vga_core (
     logic video_on;
     logic [9:0] pixel_x, pixel_y;
     logic [7:0] font_word;
+    logic hsync_raw, vsync_raw;
 
     vga_sync sync_unit (
         .clk_25mhz(clk_25mhz),
         .rst(rst),
-        .hsync(hsync),
-        .vsync(vsync),
+        .hsync(hsync_raw),
+        .vsync(vsync_raw),
         .video_on(video_on),
         .pixel_x(pixel_x),
         .pixel_y(pixel_y)
@@ -194,6 +195,9 @@ module vga_core (
     logic [9:0] pixel_x_c1, pixel_x_c2;
     logic [9:0] pixel_y_c1, pixel_y_c2;
     logic video_on_c1, video_on_c2;
+    // hsync/vsync go through the same 2 stages as RGB so the picture is
+    // not shifted against the sync pulses and RGB is black in blanking.
+    logic hsync_c1, hsync_c2, vsync_c1, vsync_c2;
 
     logic [3:0] char_color_c1;
 
@@ -206,6 +210,10 @@ module vga_core (
             video_on_c1   <= 1'b0;
             video_on_c2   <= 1'b0;
             char_color_c1 <= 4'd0;
+            hsync_c1      <= 1'b1;
+            hsync_c2      <= 1'b1;
+            vsync_c1      <= 1'b1;
+            vsync_c2      <= 1'b1;
         end else begin
             // Waits VRAM cycle
             pixel_x_c1  <= pixel_x;
@@ -216,6 +224,10 @@ module vga_core (
             pixel_y_c2    <= pixel_y_c1;
             video_on_c2   <= video_on_c1;
             char_color_c1 <= char_color;
+            hsync_c1      <= hsync_raw;
+            hsync_c2      <= hsync_c1;
+            vsync_c1      <= vsync_raw;
+            vsync_c2      <= vsync_c1;
         end
     end
 
@@ -225,6 +237,9 @@ module vga_core (
         .rom_data (font_word)
     );
 
+
+    assign hsync = hsync_c2;
+    assign vsync = vsync_c2;
 
     vga_pixel_gen pixel_unit (
         .video_on(video_on_c2),

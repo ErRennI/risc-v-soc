@@ -6,6 +6,8 @@
 
 module tb_register_file;  // no ports — empty parentheses not needed
 
+    int error_count = 0;
+
     // declare signals here
     logic clk;
     logic   [4:0]   read_addr_1;
@@ -63,7 +65,7 @@ module tb_register_file;  // no ports — empty parentheses not needed
         if (read_data_1 == 32'd8)
             $display("PASS: Write/Read x1 = 8");
         else
-            $display("FAIL: Write/Read x1 expected 8, got %0d", read_data_1);
+            begin error_count++; $display("FAIL: Write/Read x1 expected 8, got %0d", read_data_1); end
 
 
         // --- Test 2: Write to x1 and x2, read both simultaneously ---
@@ -87,7 +89,7 @@ module tb_register_file;  // no ports — empty parentheses not needed
         if (read_data_1 == 32'd5 && read_data_2 == 32'd10)
             $display("PASS: Write/Read x1 = 5 and Write/Read x2 = 10");
         else
-            $display("FAIL: Write/Read x1 and x2 expected 5 and 10, got %0d and %0d", read_data_1, read_data_2);
+            begin error_count++; $display("FAIL: Write/Read x1 and x2 expected 5 and 10, got %0d and %0d", read_data_1, read_data_2); end
 
 
         // --- Test 3: Write to x0, verify it stays zero ---
@@ -104,7 +106,7 @@ module tb_register_file;  // no ports — empty parentheses not needed
         if (read_data_1 == 32'd0)
             $display("PASS: Write/Read x0 = 0");
         else
-            $display("FAIL: Write/Read x0 expected 0, got %0d", read_data_1);
+            begin error_count++; $display("FAIL: Write/Read x0 expected 0, got %0d", read_data_1); end
 
 
         // --- Test 4: Write with write_enable = 0, verify nothing changes ---
@@ -121,9 +123,13 @@ module tb_register_file;  // no ports — empty parentheses not needed
         if (read_data_1 == 32'd5)
             $display("PASS: Write/Read x1 = 5");
         else
-            $display("FAIL: Write/Read x1 expected 5, got %0d", read_data_1);
+            begin error_count++; $display("FAIL: Write/Read x1 expected 5, got %0d", read_data_1); end
         
         $display("All tests completed.");
+        if (error_count != 0) begin
+            $display("%0d check(s) FAILED", error_count);
+            $fatal(1);
+        end
         $finish;
     end
 

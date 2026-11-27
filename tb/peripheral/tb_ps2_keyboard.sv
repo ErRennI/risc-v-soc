@@ -3,7 +3,9 @@
 // Purpose : Testbench for PS/2 keyboard receiver
 //           Drives a simulated PS/2 device (start/8 data/parity/stop
 //           frame) and checks scan-code capture, kbd_ready latch/clear,
-//           and reset behavior.
+//           frame-error rejection (start/parity/stop), ps2_clk glitch
+//           filtering, timeout resync after a spurious clock edge, and
+//           reset behavior.
 // ============================================================
 
 module tb_ps2_keyboard;
@@ -16,14 +18,23 @@ module tb_ps2_keyboard;
     logic       kbd_read_en;
     logic [7:0] button_code;
     logic       kbd_ready;
-    int         i;
+    int         error_count;
+    logic [10:0] frame;
 
-    // PS/2 clock is ~10-16 kHz in real hardware; use a period that is
-    // comfortably slower than the 3-bit falling-edge filter in the DUT.
-    localparam int PS2_HALF_PERIOD = 20;  // clk_100mhz cycles
+    // Receiver parameters, shortened from the hardware defaults to keep
+    // the simulation fast. Real PS/2 clock is 10-16.7 kHz (30-50 us half
+    // period); the ratios between the three values are what matter:
+    //   FILTER_CYCLES  <  PS2_HALF          (real edges pass the filter)
+    //   bit period     <  TIMEOUT_CYCLES    (a live frame never times out)
+    localparam int FILTER_CYCLES  = 100;    // 1 us
+    localparam int TIMEOUT_CYCLES = 2_000;  // 20 us
+    localparam int PS2_HALF       = 300;    // 3 us -> 6 us bit period
 
     // --- Instantiate ps2_keyboard ---
-    ps2_keyboard dut (
+    ps2_keyboard #(
+        .FILTER_CYCLES  (FILTER_CYCLES),
+        .TIMEOUT_CYCLES (TIMEOUT_CYCLES)
+    ) dut (
         .clk_100mhz  (clk_100mhz),
         .rst         (rst),
 
@@ -39,30 +50,53 @@ module tb_ps2_keyboard;
     initial clk_100mhz = 0;
     always #5 clk_100mhz = ~clk_100mhz;
 
-    // --- Drive one PS/2 bit: set data, then pulse ps2_clk low/high ---
-    task automatic send_bit(input logic value);
-        begin
-            ps2_data = value;
-            repeat (2) @(posedge clk_100mhz);  // let data settle before the edge
-            ps2_clk = 1'b0;
-            repeat (PS2_HALF_PERIOD) @(posedge clk_100mhz);
-            ps2_clk = 1'b1;
-            repeat (PS2_HALF_PERIOD) @(posedge clk_100mhz);
-        end
+    // --- Checkers ---
+    task automatic check_bit(input logic actual, input logic expected, input string name);
+        if (actual !== expected) begin
+            error_count++;
+            $display("FAIL: %s expected %0b, got %0b", name, expected, actual);
+        end else
+            $display("PASS: %s = %0b", name, actual);
     endtask
 
-    // --- Drive a full PS/2 frame: start(0) + 8 data (LSB first) + odd parity + stop(1) ---
+    task automatic check_byte(input logic [7:0] actual, input logic [7:0] expected, input string name);
+        if (actual !== expected) begin
+            error_count++;
+            $display("FAIL: %s expected 0x%02h, got 0x%02h", name, expected, actual);
+        end else
+            $display("PASS: %s = 0x%02h", name, actual);
+    endtask
+
+    // --- PS/2 device model ---
+    // Data changes while the clock is high; the host samples on the falling edge.
+    task automatic send_bit(input logic value);
+        ps2_data = value;
+        repeat (PS2_HALF) @(posedge clk_100mhz);
+        ps2_clk = 1'b0;
+        repeat (PS2_HALF) @(posedge clk_100mhz);
+        ps2_clk = 1'b1;
+    endtask
+
+    // Raw 11-bit frame, bit 0 sent first: {stop, parity, data[7:0], start}
+    task automatic send_frame(input logic [10:0] frame);
+        for (int i = 0; i < 11; i++) send_bit(frame[i]);
+        ps2_data = 1'b1;
+        repeat (PS2_HALF) @(posedge clk_100mhz);
+    endtask
+
+    function automatic logic [10:0] good_frame(input logic [7:0] code);
+        return {1'b1, ~^code, code, 1'b0};  // odd parity
+    endfunction
+
     task automatic send_scan_code(input logic [7:0] code);
-        logic parity;
-        begin
-            parity = ~^code;  // odd parity: 1 if code has an even number of 1s
-            send_bit(1'b0);   // start bit
-            for (i = 0; i < 8; i = i + 1) begin
-                send_bit(code[i]);
-            end
-            send_bit(parity);
-            send_bit(1'b1);   // stop bit
-        end
+        send_frame(good_frame(code));
+    endtask
+
+    // One-cycle read strobe, as soc_top issues on an MMIO load
+    task automatic read_pulse();
+        kbd_read_en = 1'b1;
+        @(posedge clk_100mhz); #1;
+        kbd_read_en = 1'b0;
     endtask
 
     // --- Test cases ---
@@ -70,80 +104,120 @@ module tb_ps2_keyboard;
         $dumpfile("sim_ps2_keyboard.vcd");
         $dumpvars(0, tb_ps2_keyboard);
 
-        // --- Initialize signals ---
-        rst         = 0;
+        error_count = 0;
+        rst         = 0;      // active LOW
         ps2_clk     = 1'b1;   // idle HIGH
         ps2_data    = 1'b1;   // idle HIGH
         kbd_read_en = 0;
 
-        // --- Apply reset ---
-        @(posedge clk_100mhz);
-        #1;
-        @(posedge clk_100mhz);
-        #1;
-
+        repeat (4) @(posedge clk_100mhz);
         rst = 1;
-        #1;
-        @(posedge clk_100mhz);
-        #1;
+        @(posedge clk_100mhz); #1;
 
         // --- Test 1: Reset state ---
-        if (kbd_ready == 1'b0 && button_code == 8'h00)
-            $display("PASS: kbd_ready=0 and button_code=0x00 after reset");
-        else
-            $display("FAIL: expected kbd_ready=0, button_code=0x00 after reset, got kbd_ready=%0b button_code=0x%02h",
-                      kbd_ready, button_code);
+        check_bit (kbd_ready,   1'b0,  "kbd_ready after reset");
+        check_byte(button_code, 8'h00, "button_code after reset");
 
-        // --- Test 2: Send scan code 0x1C ('A' make code) and check capture ---
-        send_scan_code(8'h1C);
-        repeat (5) @(posedge clk_100mhz);
-        #1;
+        // --- Test 2: kbd_ready stays low part-way through a frame ---
+        frame = good_frame(8'h1C);
+        for (int i = 0; i < 6; i++) send_bit(frame[i]);
+        check_bit(kbd_ready, 1'b0, "kbd_ready low mid-frame");
+        for (int i = 6; i < 11; i++) send_bit(frame[i]);
+        ps2_data = 1'b1;
+        repeat (PS2_HALF) @(posedge clk_100mhz); #1;
 
-        if (kbd_ready == 1'b1)
-            $display("PASS: kbd_ready asserted after valid frame");
-        else
-            $display("FAIL: kbd_ready expected 1 after valid frame, got %0b", kbd_ready);
+        // --- Test 3: Complete frame 0x1C ('A' make code) is captured ---
+        check_bit (kbd_ready,   1'b1,  "kbd_ready after valid frame");
+        check_byte(button_code, 8'h1C, "button_code after valid frame");
 
-        if (button_code == 8'h1C)
-            $display("PASS: button_code = 0x1C");
-        else
-            $display("FAIL: button_code expected 0x1C, got 0x%02h", button_code);
+        // --- Test 4: kbd_read_en clears kbd_ready, code is held ---
+        read_pulse();
+        check_bit (kbd_ready,   1'b0,  "kbd_ready cleared by kbd_read_en");
+        check_byte(button_code, 8'h1C, "button_code held after read");
 
-        // --- Test 3: kbd_read_en clears kbd_ready ---
-        kbd_read_en = 1'b1;
-        @(posedge clk_100mhz);
-        #1;
-        kbd_read_en = 1'b0;
-
-        if (kbd_ready == 1'b0)
-            $display("PASS: kbd_ready cleared after kbd_read_en pulse");
-        else
-            $display("FAIL: kbd_ready expected 0 after read, got %0b", kbd_ready);
-
-        // --- Test 4: Second scan code (break code prefix 0xF0) captured independently ---
+        // --- Test 5: Second frame (break prefix 0xF0) ---
         send_scan_code(8'hF0);
-        repeat (5) @(posedge clk_100mhz);
-        #1;
+        check_bit (kbd_ready,   1'b1,  "kbd_ready after 0xF0 frame");
+        check_byte(button_code, 8'hF0, "button_code = 0xF0");
+        read_pulse();
 
-        if (kbd_ready == 1'b1 && button_code == 8'hF0)
-            $display("PASS: second frame captured, button_code = 0xF0");
-        else
-            $display("FAIL: expected kbd_ready=1 button_code=0xF0, got kbd_ready=%0b button_code=0x%02h",
-                      kbd_ready, button_code);
+        // --- Test 6: Bad parity frame is dropped ---
+        send_frame({1'b1, ^8'h32, 8'h32, 1'b0});
+        check_bit (kbd_ready,   1'b0,  "bad-parity frame rejected");
+        check_byte(button_code, 8'hF0, "button_code unchanged after bad parity");
 
-        // --- Test 5: Reset clears kbd_ready mid-stream ---
+        // --- Test 7: Bad stop bit frame is dropped ---
+        send_frame({1'b0, ~^8'h32, 8'h32, 1'b0});
+        ps2_data = 1'b1;
+        check_bit(kbd_ready, 1'b0, "bad-stop frame rejected");
+
+        // Receiver must still be aligned: a good frame right after works
+        send_scan_code(8'h32);
+        check_bit (kbd_ready,   1'b1,  "good frame after rejected frames");
+        check_byte(button_code, 8'h32, "button_code = 0x32 after rejected frames");
+        read_pulse();
+
+        // --- Test 8: Short ps2_clk glitch (< FILTER_CYCLES) is ignored ---
+        ps2_clk = 1'b0;
+        repeat (FILTER_CYCLES / 4) @(posedge clk_100mhz);
+        ps2_clk = 1'b1;
+        repeat (PS2_HALF) @(posedge clk_100mhz);
+        send_scan_code(8'h21);   // sent immediately, no idle gap
+        check_bit (kbd_ready,   1'b1,  "frame after short glitch received");
+        check_byte(button_code, 8'h21, "button_code = 0x21 after short glitch");
+        read_pulse();
+
+        // --- Test 9: Spurious edge that passes the filter -> timeout resync ---
+        // A low pulse long enough to look like a real clock edge shifts the
+        // bit counter by one. After TIMEOUT_CYCLES with no further edges
+        // the receiver must abandon the partial frame and re-align.
+        ps2_data = 1'b0;                 // looks like a start bit
+        ps2_clk  = 1'b0;
+        repeat (PS2_HALF) @(posedge clk_100mhz);
+        ps2_clk  = 1'b1;
+        ps2_data = 1'b1;
+        repeat (TIMEOUT_CYCLES + 100) @(posedge clk_100mhz);
+        send_scan_code(8'h2B);
+        check_bit (kbd_ready,   1'b1,  "frame after timeout resync received");
+        check_byte(button_code, 8'h2B, "button_code = 0x2B after timeout resync");
+        read_pulse();
+
+        // --- Test 10: A new frame landing on the same cycle as a read wins ---
+        // Hold read_en high across the whole frame and drop it right after
+        // the capture edge: the capture must still set kbd_ready.
+        fork
+            send_scan_code(8'h4D);
+            begin
+                kbd_read_en = 1'b1;
+                for (int t = 0; t < 12 * 2 * PS2_HALF && kbd_ready !== 1'b1; t++) begin
+                    @(posedge clk_100mhz);
+                    #1;  // sample after the edge's register updates
+                end
+                kbd_read_en = 1'b0;
+            end
+        join
+        check_bit (kbd_ready,   1'b1,  "capture wins over simultaneous read");
+        check_byte(button_code, 8'h4D, "button_code = 0x4D");
+        read_pulse();
+
+        // --- Test 11: Reset mid-frame discards the partial frame ---
+        frame = good_frame(8'h55);
+        for (int i = 0; i < 5; i++) send_bit(frame[i]);
         rst = 0;
-        @(posedge clk_100mhz);
-        #1;
-        if (kbd_ready == 1'b0 && button_code == 8'h00)
-            $display("PASS: kbd_ready and button_code cleared on reset");
-        else
-            $display("FAIL: expected kbd_ready=0 button_code=0x00 after reset, got kbd_ready=%0b button_code=0x%02h",
-                      kbd_ready, button_code);
+        @(posedge clk_100mhz); #1;
+        check_bit (kbd_ready,   1'b0,  "kbd_ready cleared by reset");
+        check_byte(button_code, 8'h00, "button_code cleared by reset");
         rst = 1;
-        @(posedge clk_100mhz);
-        #1;
+        ps2_data = 1'b1;
+        repeat (PS2_HALF) @(posedge clk_100mhz);
+        send_scan_code(8'h1A);
+        check_bit (kbd_ready,   1'b1,  "frame after mid-frame reset received");
+        check_byte(button_code, 8'h1A, "button_code = 0x1A after mid-frame reset");
 
+        if (error_count != 0) begin
+            $display("PS/2 keyboard regression failed with %0d error(s).", error_count);
+            $fatal(1);
+        end
         $display("All PS/2 keyboard tests completed.");
         $finish;
     end

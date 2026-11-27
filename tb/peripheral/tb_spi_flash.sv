@@ -15,6 +15,8 @@
 
 module tb_spi_flash;
 
+    int error_count = 0;
+
     logic        clk, rst_n;
     logic        reg_write_en, reg_read_en;
     logic [3:0]  reg_addr;
@@ -98,24 +100,24 @@ module tb_spi_flash;
 
         // Test 1: initial SPI state
         if (spi_cs_n   == 1'b1) $display("PASS: CS deasserted at reset");
-        else                     $display("FAIL: CS should start deasserted");
+        else                     begin error_count++; $display("FAIL: CS should start deasserted"); end
 
         if (spi_wp_n   == 1'b1) $display("PASS: WP always HIGH");
-        else                     $display("FAIL: WP should be HIGH");
+        else                     begin error_count++; $display("FAIL: WP should be HIGH"); end
 
         if (spi_hold_n == 1'b1) $display("PASS: HOLD always HIGH");
-        else                     $display("FAIL: HOLD should be HIGH");
+        else                     begin error_count++; $display("FAIL: HOLD should be HIGH"); end
 
         // Test 2: assert CS via MMIO
         mmio_write(4'h8, 32'h1);
         if (spi_cs_n == 1'b0) $display("PASS: CS asserted via MMIO");
-        else                   $display("FAIL: CS assert failed");
+        else                   begin error_count++; $display("FAIL: CS assert failed"); end
 
         // Test 3: busy flag — should set immediately on DATA write
         mmio_write(4'h0, 32'hC9);   // send byte 0xC9
         mmio_read(4'h4, rdata);
         if (rdata[0] == 1'b1) $display("PASS: busy asserted after TX write");
-        else                   $display("FAIL: busy should be set after TX write");
+        else                   begin error_count++; $display("FAIL: busy should be set after TX write"); end
 
         // Wait for transfer to complete (64 SCK ticks × 8 sys clocks + margin)
         repeat(80) @(posedge clk); #1;
@@ -123,7 +125,7 @@ module tb_spi_flash;
         // Test 4: busy flag cleared after transfer
         mmio_read(4'h4, rdata);
         if (rdata[0] == 1'b0) $display("PASS: busy cleared after transfer");
-        else                   $display("FAIL: busy still set after 80 cycles");
+        else                   begin error_count++; $display("FAIL: busy still set after 80 cycles"); end
 
         // Test 5: RX byte captured correctly
         // MISO was driven MSB-first with 0xA3 = 10100011.
@@ -131,14 +133,18 @@ module tb_spi_flash;
         if (rdata[7:0] == 8'hA3)
             $display("PASS: RX byte = 0xA3");
         else
-            $display("FAIL: RX expected 0xA3, got 0x%02h", rdata[7:0]);
+            begin error_count++; $display("FAIL: RX expected 0xA3, got 0x%02h", rdata[7:0]); end
 
         // Test 6: deassert CS
         mmio_write(4'h8, 32'h0);
         if (spi_cs_n == 1'b1) $display("PASS: CS deasserted via MMIO");
-        else                   $display("FAIL: CS deassert failed");
+        else                   begin error_count++; $display("FAIL: CS deassert failed"); end
 
         $display("SPI flash unit test complete.");
+        if (error_count != 0) begin
+            $display("%0d check(s) FAILED", error_count);
+            $fatal(1);
+        end
         $finish;
     end
 

@@ -7,6 +7,8 @@
 
 module tb_gpio;
 
+    int error_count = 0;
+
     // --- Signals ---
     logic        clk;
     logic        rst_n;
@@ -80,7 +82,7 @@ module tb_gpio;
         if(gpio_out == 16'hFF00)
             $display("PASS: gpio_out = 0xFF00");
         else
-            $display("FAIL: gpio_out expected 0xFF00, got %0h", gpio_out);
+            begin error_count++; $display("FAIL: gpio_out expected 0xFF00, got %0h", gpio_out); end
 
 
         // --- Test 2: Read from INPUT register ---
@@ -96,12 +98,12 @@ module tb_gpio;
         if (reg_read_data[15:0] == 16'hABCD)
             $display("PASS: gpio_in read correctly = 0xABCD");
         else
-            $display("FAIL: gpio_in expected 0xABCD, got %0h", reg_read_data[15:0]);
+            begin error_count++; $display("FAIL: gpio_in expected 0xABCD, got %0h", reg_read_data[15:0]); end
 
         if (reg_read_data[20:16] == 5'h1A)
             $display("PASS: gpio_buttons read correctly = 0x1A");
         else
-            $display("FAIL: gpio_buttons expected 0x1A, got %0h", reg_read_data[20:16]);
+            begin error_count++; $display("FAIL: gpio_buttons expected 0x1A, got %0h", reg_read_data[20:16]); end
         reg_read_en = 0;
 
 
@@ -120,14 +122,14 @@ module tb_gpio;
         if (reg_read_data[15:0] == 16'hAAAA)
             $display("PASS: DIRECTION register = 0xAAAA");
         else
-            $display("FAIL: DIRECTION expected 0xAAAA, got %0h", reg_read_data[15:0]);
+            begin error_count++; $display("FAIL: DIRECTION expected 0xAAAA, got %0h", reg_read_data[15:0]); end
         reg_read_en = 0;
 
         // direction=0xAAAA, output_reg=0xFF00 → gpio_out = 0xFF00 & 0xAAAA = 0xAA00
         if (gpio_out == 16'hAA00)
             $display("PASS: gpio_out gated by direction = 0xAA00");
         else
-            $display("FAIL: gpio_out gated expected 0xAA00, got %0h", gpio_out);
+            begin error_count++; $display("FAIL: gpio_out gated expected 0xAA00, got %0h", gpio_out); end
 
 
         // --- Test 4: Reset behavior ---
@@ -136,9 +138,13 @@ module tb_gpio;
         if (gpio_out == 16'b0)
             $display("PASS: gpio_out = 0 after reset");
         else
-            $display("FAIL: gpio_out expected 0 after reset, got %0h", gpio_out);
+            begin error_count++; $display("FAIL: gpio_out expected 0 after reset, got %0h", gpio_out); end
 
         $display("All GPIO tests completed.");
+        if (error_count != 0) begin
+            $display("%0d check(s) FAILED", error_count);
+            $fatal(1);
+        end
         $finish;
     end
 

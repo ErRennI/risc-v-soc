@@ -71,8 +71,18 @@ Used by the UART bootloader path for reading/writing the board's SPI configurati
 | Access | Meaning |
 |--------|---------|
 | 16-bit store (`SH`) at a tile address | Bits[15:12]=attrib (unused by current driver), Bits[11:8]=color, Bits[7:0]=ASCII code |
-| 32-bit store with bit31=1, any address in range | Triggers hardware screen clear (fills with spaces) |
 | 32-bit load, any address in range | Bit0 = `vram_ready` (0 while a clear is in progress) |
+
+**VGA_CTRL** (`0x40007580`, the word right after the tile window):
+
+| Access | Meaning |
+|--------|---------|
+| 32-bit store with bit0=1 | Triggers hardware screen clear (fills with spaces); tile writes during the clear are dropped |
+| 32-bit load | Bit0 = `vram_ready` (0 while a clear is in progress) |
+
+The clear command lives in its own register so tile data can never trigger it
+(a halfword store is replicated into both lanes, so tile bit 15 would otherwise
+reach bit 31).
 
 Software driver: `sw/drivers/vga.c/h` (`vga_write_char`, `vga_print_str`, `vga_clear_screen`, ...).
 

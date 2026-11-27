@@ -14,10 +14,11 @@
 
 module tb_calculator;
 
-    // PS/2 half-period in 100 MHz cycles. Real keyboards run ~10-16 kHz;
-    // a faster clock keeps the sim short. The RTL only needs a clean
-    // falling edge seen by its 3-sample filter, so anything >> 3 works.
-    localparam int PS2_HALF      = 50;
+    // PS/2 half-period in 100 MHz cycles. Real keyboards run ~10-16 kHz
+    // (3000-5000 cycles); a faster clock keeps the sim short. It must stay
+    // above ps2_keyboard's FILTER_CYCLES (100) or every edge is filtered
+    // out, and the bit period must stay below TIMEOUT_CYCLES (20000).
+    localparam int PS2_HALF      = 300;
     localparam int KEY_TIMEOUT   = 400_000;   // cycles for CPU to read one byte
     localparam int LINE_TIMEOUT  = 400_000;   // cycles for result to appear
     localparam int RESULT_ROW    = 28;
@@ -113,7 +114,8 @@ module tb_calculator;
     task automatic ps2_byte(input logic [7:0] b);
         begin
             ps2_send_byte(b);
-            // kbd_ready rises a cycle or two after the stop bit is sampled
+            // kbd_ready rises ~FILTER_CYCLES (100) after the stop-bit falling
+            // edge; ps2_send_byte already waited PS2_HALF (300) past it
             repeat (4) @(posedge clk_100mhz);
             wait_byte_consumed(b);
         end

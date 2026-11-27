@@ -165,8 +165,10 @@ module tb_sevenseg;
 
         if (error_count == 0)
             $display("PASS: tb_sevenseg — all checks passed");
-        else
+        else begin
             $display("FAIL: tb_sevenseg — %0d error(s)", error_count);
+            $fatal(1);
+        end
         $finish;
     end
 

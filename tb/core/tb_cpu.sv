@@ -10,6 +10,8 @@ import alu_ops::*;
 
 module tb_cpu;
 
+    int error_count = 0;
+
     // --- Clock and reset ---
     logic        clk;
     logic        rst_n;
@@ -96,19 +98,23 @@ module tb_cpu;
         if (dut.u_datapath.u_register_file.registers[1] == 32'd5)
             $display("PASS: x1 = 5");
         else
-            $display("FAIL: x1 expected 5, got %0d", dut.u_datapath.u_register_file.registers[1]);
+            begin error_count++; $display("FAIL: x1 expected 5, got %0d", dut.u_datapath.u_register_file.registers[1]); end
 
         if (dut.u_datapath.u_register_file.registers[2] == 32'd10)
             $display("PASS: x2 = 10");
         else
-            $display("FAIL: x2 expected 10, got %0d", dut.u_datapath.u_register_file.registers[2]);
+            begin error_count++; $display("FAIL: x2 expected 10, got %0d", dut.u_datapath.u_register_file.registers[2]); end
 
         if (dut.u_datapath.u_register_file.registers[3] == 32'd15)
             $display("PASS: x3 = 15");
         else
-            $display("FAIL: x3 expected 15, got %0d", dut.u_datapath.u_register_file.registers[3]);
+            begin error_count++; $display("FAIL: x3 expected 15, got %0d", dut.u_datapath.u_register_file.registers[3]); end
         
         $display("All CPU tests completed.");
+        if (error_count != 0) begin
+            $display("%0d check(s) FAILED", error_count);
+            $fatal(1);
+        end
         $finish;
     end
 
